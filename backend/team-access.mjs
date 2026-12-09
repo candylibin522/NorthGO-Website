@@ -59,10 +59,12 @@ export async function teamRequest({ query, batch, method, path, read, respond, a
   const isOwnerName = username => owner.username.toLowerCase() === username.toLowerCase();
   if (path === '/users' && method === 'GET') {
     const { results } = await query(`SELECT ${userSummary} FROM team_users ORDER BY username`).all();
+    const access = await query('SELECT user_id,manual,until_ms,last_login FROM account_access').all();
+    const byId = new Map(access.results.map(entry => [entry.user_id,entry]));
     return respond({ availableRoles, users: [
       { id: ownerId, username: owner.username, role: 'owner', enabled: 1, canEdit: false },
       ...results.map(user => ({ ...user, canEdit: canEditUser(actor, user) }))
-    ] });
+    ].map(user => ({...user,...byId.get(user.id)})) });
   }
   if (path === '/users' && method === 'POST') {
     const body = await read();

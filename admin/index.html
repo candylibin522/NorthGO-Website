@@ -84,6 +84,17 @@
         </div>
         <p id="usersEmpty" class="empty" hidden></p>
         <p id="usersCount" class="team-count" aria-live="polite"></p>
+        <details id="activityPanel"><summary>帳號活動紀錄（最近 30 天）</summary>
+          <form id="activityFilters">
+            <label>帳號<select name="user_id"><option value="">全部</option></select></label>
+            <label>開始日期<input type="date" name="from"></label><label>結束日期<input type="date" name="to"></label>
+            <label>事件<select name="event"><option value="">全部</option></select></label>
+            <label>結果<select name="result"><option value="">全部</option><option>成功</option><option>失敗</option></select></label>
+            <button>查詢</button>
+          </form>
+          <p id="activityMessage" role="status"></p><ul id="activityRows"></ul>
+          <button id="activityMore" type="button" hidden>載入更早紀錄</button>
+        </details>
       </div>
     </section>
   </main>
