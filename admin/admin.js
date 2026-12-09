@@ -54,6 +54,12 @@ function date(value) {
 
 function signedOut() {
   authenticated = false;
+  activityRequest++;
+  $('#activityRows').replaceChildren();
+  $('#activityPanel').open = false;
+  $('#activityFilters').reset();
+  $('#activityMore').hidden = true;
+  $('#activityMessage').textContent = '';
   role = '';
   usersSequence++;
   teamAccounts = [];
@@ -166,6 +172,10 @@ async function renderAdminPage() {
     const { users, availableRoles } = await api('/users');
     if (!authenticated || sequence !== usersSequence) return false;
     teamAccounts = users;
+    const select = $('#activityFilters').elements.user_id;
+    const selected = select.value;
+    select.replaceChildren(new Option('全部',''), ...users.map(u => new Option(u.username,u.id)));
+    select.value = selected;
     assignableRoles = availableRoles;
     renderUserRows();
     $('#addUser').hidden = false;
@@ -207,9 +217,16 @@ function renderUserRows() {
     const state = element('td');
     state.append(user.deleted_at ? element('span', '已移除', 'state state-archived') :
       user.enabled ? element('span', '啟用', 'state state-replied') : element('span', '停用', 'state state-archived'));
+    if (user.manual) state.append(element('div','持續鎖定'));
+    else if (user.until_ms > Date.now()) state.append(element('div','暫鎖至 '+new Date(user.until_ms).toLocaleString()));
+    if (user.last_login) account.append(element('div','最近登入 '+new Date(user.last_login).toLocaleString(),'muted'));
     const action = element('td');
     const actions = element('div', undefined, 'team-row-actions');
     if (user.canEdit) {
+      if (!user.deleted_at && user.enabled) {
+        if (!user.manual) actions.append(userButton('持續鎖定', () => setLock(user,true)));
+        if (user.manual || user.until_ms>Date.now()) actions.append(userButton('解除鎖定', () => setLock(user,false)));
+      }
       if (user.deleted_at) actions.append(userButton('還原', () => changeUserState(user, true)));
       else actions.append(userButton('編輯', () => openUserForm(user)), userButton('移除', () => changeUserState(user, false), 'team-remove'));
     } else {
@@ -656,3 +673,44 @@ start();
 setInterval(() => {
   if (!usersPage && authenticated && !document.hidden && !saving && !detailLoading) loadList();
 }, 15000);
+
+async function setLock(user, locked) {
+  if (!window.confirm((locked?'持續鎖定並登出':'解除鎖定')+'「'+user.username+'」？')) return;
+  try {
+    await api('/users/'+user.id+'/'+(locked?'lock':'unlock'),{method:'POST',body:'{}'});
+    await renderAdminPage();
+  } catch(error) { message('#usersMessage',error.message); }
+}
+
+const activityFilters = $('#activityFilters');
+for (const event of ['登入','密碼錯誤・自動暫鎖','登出','變更密碼','持續鎖定','人工解鎖','新增帳號','更新帳號','移除帳號','還原帳號','查看詢問','新增詢問','更新詢問','移除詢問','還原詢問'])
+  activityFilters.elements.event.add(new Option(event,event));
+let oldestActivity, activityRequest=0;
+async function loadActivity(more=false) {
+  if (!canManageTeam()) return;
+  const sequence=++activityRequest;
+  const params=new URLSearchParams(new FormData(activityFilters));
+  for (const key of ['from','to']) {
+    if (!params.get(key)) continue;
+    const date=new Date(params.get(key)+'T00:00:00');
+    if (key==='to') date.setDate(date.getDate()+1);
+    params.set(key,String(date.getTime()));
+  }
+  if (more) params.set('before',String(oldestActivity));
+  try {
+    const {events}=await api('/activity?'+params);
+    if (sequence!==activityRequest) return;
+    const rows=$('#activityRows');
+    if (!more) rows.replaceChildren();
+    for (const e of events) {
+      const target=teamAccounts.find(u=>u.id===e.target)?.username || e.target;
+      rows.append(element('li',[new Date(e.at_ms).toLocaleString(),e.username,e.event,target,e.result].join(' · ')));
+    }
+    oldestActivity=events.at(-1)?.id;
+    $('#activityMore').hidden=events.length<100;
+    $('#activityMessage').textContent=rows.children.length?'':'沒有符合條件的活動。';
+  } catch(error) { message('#activityMessage',error.message); }
+}
+activityFilters.addEventListener('submit',event=>{event.preventDefault();loadActivity();});
+$('#activityPanel').addEventListener('toggle',()=>{if ($('#activityPanel').open) loadActivity();});
+$('#activityMore').addEventListener('click',()=>loadActivity(true));

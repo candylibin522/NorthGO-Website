@@ -1,10 +1,11 @@
+import { authenticate, recordAction, securityRequest } from './account-activity.mjs';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { findAccount, sessionAccount, teamRequest, sqliteTeam, ownerId } from './team-access.mjs';
 import { createEnquiry, enquiryFieldLimits, normalizedEnquiry } from './enquiry-repository.mjs';
 import {
-  administrator, createSession, enquiryStates, managementFor, passwordHash,
+  administrator, enquiryStates, managementFor, passwordHash,
   passwordIsValid, saveManagement, sessionForRequest, verifyPassword
 } from './admin-store.mjs';
 
@@ -127,13 +128,9 @@ export async function adminApi(request, response, url, { db, inbox, json }) {
       if (!created.changes) return json(response, 409, { error: '帳號已建立，請登入。' });
     }
     const credentials = await findAccount(query, body.username);
-    if (!await verifyPassword(credentials, body.password)) {
-      return json(response, 401, { error: '帳號或密碼不正確。' });
-    }
-    const fresh = await findAccount(query, body.username);
-    if (!fresh || fresh.password_hash !== credentials.password_hash)
-      return json(response, 401, { error: '帳號狀態已變更，請重新登入。' });
-    const session = createSession(db, fresh.id);
+    const session = await authenticate(query,batch,credentials,await verifyPassword(credentials,body.password));
+    if (!session) return json(response,401,{error:'帳號或密碼不正確。'});
+    const fresh = credentials;
     cookie(response, session.token, 8 * 60 * 60);
     return json(response, 200, { username: fresh.username, role: fresh.role, csrf: session.csrf, expires: session.expires });
   }
@@ -142,6 +139,13 @@ export async function adminApi(request, response, url, { db, inbox, json }) {
   if (!account) return json(response, 401, { error: '請先登入後台。' });
   if (writes && request.headers['x-csrf-token'] !== session.csrf)
     return json(response, 403, { error: '驗證已失效，請重新登入。' });
+  if (path === '/activity' || /^\/users\/[^/]+\/(lock|unlock)$/.test(path))
+    return securityRequest({query,batch,actor:account,path,method:request.method,params:url.searchParams,respond:(value,status=200)=>json(response,status,value)});
+  const send = json;
+  json = async (res,status,value) => {
+    if (writes || path.startsWith('/enquiries')) await recordAction(query,account,path,request.method,status,value);
+    return send(res,status,value);
+  };
   if (path === '/users' || path.startsWith('/users/')) {
     return teamRequest({ query, batch, actor: account, method: request.method, path,
       read: () => readBody(request), respond: (value, status = 200) => json(response, status, value) });

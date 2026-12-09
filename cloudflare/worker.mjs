@@ -1,3 +1,4 @@
+import { authenticate, recordAction, securityRequest, purgeActivity } from '../backend/account-activity.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { findAccount, sessionAccount, teamRequest, ownerId } from '../backend/team-access.mjs';
 import { verifyPassword, passwordHash, passwordIsValid } from '../backend/passwords.mjs';
@@ -173,26 +174,21 @@ async function admin(request, env, url) {
     if (!value || typeof value.password !== 'string' || value.password.length > 256 ||
       typeof value.username !== 'string' || value.username.length > 100) return json({ error: '請填寫帳號與密碼。' }, 400);
     const account = await findAccount(sql, value.username);
-    if (!await verifyPassword(account, value.password))
-      return json({ error: '帳號或密碼不正確。' }, 401);
-    const token = randomBytes(32).toString('hex');
-    const csrf = randomBytes(32).toString('hex');
-    const expires = Date.now() + 28800000;
-    const login = await env.DB.batch([
-      query(env, 'DELETE FROM sessions WHERE expires<=?', Date.now()),
-      query(env, `INSERT INTO sessions(token_hash,csrf,expires,user_id)
-        SELECT ?,?,?,? WHERE ${account.id === ownerId
-          ? 'EXISTS (SELECT 1 FROM administrator WHERE password_hash=?)'
-          : 'EXISTS (SELECT 1 FROM team_users WHERE password_hash=? AND id=? AND enabled=1 AND deleted_at IS NULL AND revision=?)'}`,
-        hash(token), csrf, expires, account.id, account.password_hash, ...(account.id === ownerId ? [] : [account.id, account.revision]))
-    ]);
-    if (!login[1].meta.changes) return json({ error: '帳號狀態已變更，請重新登入。' }, 401);
+    const login = await authenticate(sql, list => env.DB.batch(list), account, await verifyPassword(account, value.password));
+    if (!login) return json({ error: '帳號或密碼不正確。' },401);
+    const { token, csrf, expires } = login;
     return json({ username: account.username, role: account.role, csrf, expires }, 200, { 'Set-Cookie': sessionCookie(request, token) });
   }
   const session = await getSession(env, request);
   const account = await sessionAccount(sql, session);
   if (!account) return json({ error: '請先登入後台。' }, 401);
   if (writing && request.headers.get('X-CSRF-Token') !== session.csrf) return json({ error: '驗證已失效，請重新登入。' }, 403);
+  if (path === '/activity' || /^\/users\/[^/]+\/(lock|unlock)$/.test(path))
+    return securityRequest({query:sql,batch:list => env.DB.batch(list),actor:account,path,method:request.method,params:url.searchParams,respond:json});
+  const response = await handleAction();
+  if (writing || path.startsWith('/enquiries')) await recordAction(sql,account,path,request.method,response.status,response.status===201 ? await response.clone().json() : {});
+  return response;
+  async function handleAction() {
   if (path === '/users' || path.startsWith('/users/')) {
     return teamRequest({ query: sql, batch: list => env.DB.batch(list), actor: account,
       method: request.method, path, read: () => inputFor(request), respond: json });
@@ -273,6 +269,7 @@ async function admin(request, env, url) {
     return json(await detail(env, match[1]));
   }
   return json({ error: '找不到此操作。' }, 404);
+  }
 }
 
 async function route(request, env, context) {
@@ -318,6 +315,7 @@ async function route(request, env, context) {
 }
 
 export default {
+  async scheduled(_event, env) { await purgeActivity((sql,...args) => query(env,sql,...args)); },
   async fetch(request, env, context) {
     try {
       const response = await route(request, env, context);

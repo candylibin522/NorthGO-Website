@@ -41,6 +41,7 @@ test('Cloudflare Worker shares authenticated CRUD with the frontend', async () =
   db.exec(await readFile(new URL('../cloudflare/migrations/0002_team_users.sql', import.meta.url), 'utf8'));
   db.prepare('INSERT INTO team_users VALUES (?,?,?,?,?,?)').run('a'.repeat(32), 'existing-member', 'salt', 'hash', 'viewer', 0);
   db.exec(await readFile(new URL('../cloudflare/migrations/0003_team_management.sql', import.meta.url), 'utf8'));
+  db.exec(await readFile(new URL('../cloudflare/migrations/0004_account_activity.sql', import.meta.url), 'utf8'));
   assert.equal(db.prepare('SELECT enabled FROM team_users WHERE username=?').get('existing-member').enabled, 0);
   const password = 'Cloud-QA-password-129';
   db.prepare('INSERT INTO administrator VALUES (1, ?, ?, ?)').run('qa-admin', 'test-salt', await passwordHash(password, 'test-salt'));
